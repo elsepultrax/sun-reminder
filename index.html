@@ -5,19 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>A Sun Reminder</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; background: #fdf6e3; color: #2b2416; }
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 24px; background: #fdf6e3; color: #2b2416; }
     h1 { margin-bottom: 4px; }
+    h3 { margin: 24px 0 4px; font-size: 17px; }
     .spot { background: white; border-radius: 12px; padding: 16px 20px; margin-top: 20px; }
     .spot h2 { margin-top: 0; font-size: 20px; }
     .row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #eee; }
-    .row:last-child { border-bottom: none; }
     .note { font-size: 14px; color: #7a6a4a; }
+    .day { margin: 14px 0 4px; font-weight: 600; }
+    .hours { display: flex; gap: 3px; }
+    .hour { flex: 1; text-align: center; font-size: 12px; padding: 8px 0; border-radius: 4px; }
+    .sunny { background: #f6b500; }
+    .partly { background: #fbe3a0; }
+    .cloudy { background: #d9dde3; }
+    .legend span { display: inline-block; padding: 2px 8px; border-radius: 4px; margin-right: 4px; }
   </style>
 </head>
 <body>
   <h1>A Sun Reminder</h1>
   <p class="note" id="today"></p>
-  <div id="spots"></div>
+  <p class="note legend">
+    <span class="sunny">40+ min sun</span>
+    <span class="partly">15–40 min</span>
+    <span class="cloudy">under 15 min</span>
+  </p>
+  <div id="spots">Loading forecast…</div>
+  <p class="note">Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a></p>
 
   <!-- SunCalc: a small library that calculates where the sun is -->
   <script src="https://cdn.jsdelivr.net/npm/suncalc@1.9.0/suncalc.js"></script>
@@ -25,65 +38,160 @@
   <script>
     // 1. MY SPOTS (rounded coordinates, so no exact address in public code)
     const spots = [
-      { name: "Home", lat: 52.013626, lng: 4.373637 },
+      { name: "Home", lat: 52.02, lng: 4.36 },
       { name: "Faculty of Architecture", lat: 52.006, lng: 4.371 }
     ];
 
     // 2. ADD BLUE HOUR (sun between 4 and 6 degrees below the horizon)
     SunCalc.addTime(-4, "blueHourMorningEnd", "blueHourEveningStart");
 
-    // 3. HELPER FUNCTIONS
-    // Turns a date into "08:42"
+    // 3. SMALL HELPERS
     function clock(date) {
       return date.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
     }
 
-    // Turns radians into degrees
     function toDegrees(radians) {
       return radians * 180 / Math.PI;
     }
 
-    // Turns a compass angle (0-360) into a word like "SW"
     function compassWord(degrees) {
       const words = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
       return words[Math.round(degrees / 45) % 8];
     }
 
-    // 4. BUILD ONE CARD PER SPOT
-    const now = new Date();
-    document.getElementById("today").textContent =
-      now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-
-    let html = "";
-
-    for (const spot of spots) {
+    // 4. TODAY'S SUN TIMES (same as before, now inside a function)
+    function sunTimesHTML(spot, now) {
       const t = SunCalc.getTimes(now, spot.lat, spot.lng);
-
-      // Highest point of the sun today (at solar noon)
       const noonPos = SunCalc.getPosition(t.solarNoon, spot.lat, spot.lng);
-      const maxHeight = toDegrees(noonPos.altitude).toFixed(1);
-
-      // Where the sun is right now
       const nowPos = SunCalc.getPosition(now, spot.lat, spot.lng);
-      const heightNow = toDegrees(nowPos.altitude).toFixed(1);
-      // SunCalc measures direction from south, so we add 180 to get a normal compass
       const directionNow = (toDegrees(nowPos.azimuth) + 180) % 360;
 
-      html += `
-        <div class="spot">
-          <h2>${spot.name}</h2>
-          <div class="row"><span>Blue hour (morning)</span><span>${clock(t.dawn)} – ${clock(t.blueHourMorningEnd)}</span></div>
-          <div class="row"><span>Sunrise</span><span>${clock(t.sunrise)}</span></div>
-          <div class="row"><span>Golden hour (morning)</span><span>${clock(t.sunrise)} – ${clock(t.goldenHourEnd)}</span></div>
-          <div class="row"><span>Highest sun</span><span>${clock(t.solarNoon)} at ${maxHeight}°</span></div>
-          <div class="row"><span>Golden hour (evening)</span><span>${clock(t.goldenHour)} – ${clock(t.sunset)}</span></div>
-          <div class="row"><span>Sunset</span><span>${clock(t.sunset)}</span></div>
-          <div class="row"><span>Blue hour (evening)</span><span>${clock(t.blueHourEveningStart)} – ${clock(t.dusk)}</span></div>
-          <p class="note">Right now the sun is ${heightNow}° high, in the ${compassWord(directionNow)}.</p>
-        </div>`;
+      return `
+        <h2>${spot.name}</h2>
+        <div class="row"><span>Blue hour (morning)</span><span>${clock(t.dawn)} – ${clock(t.blueHourMorningEnd)}</span></div>
+        <div class="row"><span>Golden hour (morning)</span><span>${clock(t.sunrise)} – ${clock(t.goldenHourEnd)}</span></div>
+        <div class="row"><span>Highest sun</span><span>${clock(t.solarNoon)} at ${toDegrees(noonPos.altitude).toFixed(1)}°</span></div>
+        <div class="row"><span>Golden hour (evening)</span><span>${clock(t.goldenHour)} – ${clock(t.sunset)}</span></div>
+        <div class="row"><span>Blue hour (evening)</span><span>${clock(t.blueHourEveningStart)} – ${clock(t.dusk)}</span></div>
+        <p class="note">Right now the sun is ${toDegrees(nowPos.altitude).toFixed(1)}° high, in the ${compassWord(directionNow)}.</p>`;
     }
 
-    document.getElementById("spots").innerHTML = html;
+    // 5. ASK OPEN-METEO FOR THE FORECAST (today + 2 days, hour by hour)
+    async function getForecast(spot) {
+      const url = "https://api.open-meteo.com/v1/forecast"
+        + "?latitude=" + spot.lat
+        + "&longitude=" + spot.lng
+        + "&hourly=sunshine_duration,cloud_cover"
+        + "&timezone=Europe%2FAmsterdam"
+        + "&forecast_days=3";
+      const response = await fetch(url);
+      return await response.json();
+    }
+
+    // 6. TURN MINUTES OF SUN INTO A LABEL (these thresholds are a first guess)
+    function sunLabel(minutes) {
+      if (minutes >= 40) return "sunny";
+      if (minutes >= 15) return "partly";
+      return "cloudy";
+    }
+
+    // 7. COMBINE SUN POSITION AND FORECAST, ONE HOUR AT A TIME
+    function buildHours(spot, forecast) {
+      const h = forecast.hourly;
+      const hours = [];
+
+      for (let i = 0; i < h.time.length - 1; i++) {
+        const start = new Date(h.time[i]);                    // e.g. 13:00
+        const end = new Date(start.getTime() + 60 * 60 * 1000);  // 14:00
+        if (end < new Date()) continue;                        // hour is already over
+
+        const middle = new Date(start.getTime() + 30 * 60 * 1000);
+        const height = toDegrees(SunCalc.getPosition(middle, spot.lat, spot.lng).altitude);
+        if (height < 0) continue;                              // sun is down
+
+        // Open-Meteo stores sunshine at the END of each hour,
+        // so the hour 13:00–14:00 is found at the 14:00 entry (i + 1)
+        const minutes = Math.round((h.sunshine_duration[i + 1] || 0) / 60);
+
+        hours.push({ start, end, height, minutes, clouds: h.cloud_cover[i], label: sunLabel(minutes) });
+      }
+      return hours;
+    }
+
+    // 8. GROUP THE HOURS BY DAY
+    function groupByDay(hours) {
+      const days = {};
+      for (const hour of hours) {
+        const key = hour.start.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
+        if (!days[key]) days[key] = [];
+        days[key].push(hour);
+      }
+      return days;
+    }
+
+    // 9. FIND SUN WINDOWS: hours in a row that are not cloudy
+    function findWindows(hours) {
+      const windows = [];
+      let current = null;
+
+      for (const hour of hours) {
+        if (hour.label !== "cloudy") {
+          if (!current) current = { from: hour.start, to: hour.end, minutes: 0 };
+          current.to = hour.end;
+          current.minutes += hour.minutes;
+        } else if (current) {
+          windows.push(current);
+          current = null;
+        }
+      }
+      if (current) windows.push(current);
+      return windows;
+    }
+
+    // 10. BUILD THE FORECAST PART OF A CARD
+    function forecastHTML(hours) {
+      const days = groupByDay(hours);
+      let html = "<h3>Sun forecast</h3>";
+
+      for (const day in days) {
+        const dayHours = days[day];
+        const windows = findWindows(dayHours);
+
+        let text = "No sun expected";
+        if (windows.length > 0) {
+          text = windows.map(w => `${clock(w.from)}–${clock(w.to)} (about ${w.minutes} min of sun)`).join(", ");
+        }
+
+        const strip = dayHours.map(hour =>
+          `<div class="hour ${hour.label}" title="${hour.minutes} min sun, ${hour.clouds}% cloud">${hour.start.getHours()}</div>`
+        ).join("");
+
+        html += `<p class="day">${day}</p><p class="note">${text}</p><div class="hours">${strip}</div>`;
+      }
+      return html;
+    }
+
+    // 11. RUN EVERYTHING
+    async function main() {
+      const now = new Date();
+      document.getElementById("today").textContent =
+        now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+
+      let html = "";
+      for (const spot of spots) {
+        let forecastPart;
+        try {
+          const forecast = await getForecast(spot);
+          forecastPart = forecastHTML(buildHours(spot, forecast));
+        } catch (error) {
+          forecastPart = `<p class="note">Could not load the forecast. Check your internet connection.</p>`;
+        }
+        html += `<div class="spot">${sunTimesHTML(spot, now)}${forecastPart}</div>`;
+      }
+      document.getElementById("spots").innerHTML = html;
+    }
+
+    main();
   </script>
 </body>
 </html>
