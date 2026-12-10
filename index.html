@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A Sun Reminder</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; background: #fdf6e3; color: #2b2416; }
+    h1 { margin-bottom: 4px; }
+    .spot { background: white; border-radius: 12px; padding: 16px 20px; margin-top: 20px; }
+    .spot h2 { margin-top: 0; font-size: 20px; }
+    .row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #eee; }
+    .row:last-child { border-bottom: none; }
+    .note { font-size: 14px; color: #7a6a4a; }
+  </style>
+</head>
+<body>
+  <h1>A Sun Reminder</h1>
+  <p class="note" id="today"></p>
+  <div id="spots"></div>
+
+  <!-- SunCalc: a small library that calculates where the sun is -->
+  <script src="https://cdn.jsdelivr.net/npm/suncalc@1.9.0/suncalc.js"></script>
+
+  <script>
+    // 1. MY SPOTS (rounded coordinates, so no exact address in public code)
+    const spots = [
+      { name: "Home", lat: 52.013626, lng: 4.373637 },
+      { name: "Faculty of Architecture", lat: 52.006, lng: 4.371 }
+    ];
+
+    // 2. ADD BLUE HOUR (sun between 4 and 6 degrees below the horizon)
+    SunCalc.addTime(-4, "blueHourMorningEnd", "blueHourEveningStart");
+
+    // 3. HELPER FUNCTIONS
+    // Turns a date into "08:42"
+    function clock(date) {
+      return date.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+    }
+
+    // Turns radians into degrees
+    function toDegrees(radians) {
+      return radians * 180 / Math.PI;
+    }
+
+    // Turns a compass angle (0-360) into a word like "SW"
+    function compassWord(degrees) {
+      const words = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+      return words[Math.round(degrees / 45) % 8];
+    }
+
+    // 4. BUILD ONE CARD PER SPOT
+    const now = new Date();
+    document.getElementById("today").textContent =
+      now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+
+    let html = "";
+
+    for (const spot of spots) {
+      const t = SunCalc.getTimes(now, spot.lat, spot.lng);
+
+      // Highest point of the sun today (at solar noon)
+      const noonPos = SunCalc.getPosition(t.solarNoon, spot.lat, spot.lng);
+      const maxHeight = toDegrees(noonPos.altitude).toFixed(1);
+
+      // Where the sun is right now
+      const nowPos = SunCalc.getPosition(now, spot.lat, spot.lng);
+      const heightNow = toDegrees(nowPos.altitude).toFixed(1);
+      // SunCalc measures direction from south, so we add 180 to get a normal compass
+      const directionNow = (toDegrees(nowPos.azimuth) + 180) % 360;
+
+      html += `
+        <div class="spot">
+          <h2>${spot.name}</h2>
+          <div class="row"><span>Blue hour (morning)</span><span>${clock(t.dawn)} – ${clock(t.blueHourMorningEnd)}</span></div>
+          <div class="row"><span>Sunrise</span><span>${clock(t.sunrise)}</span></div>
+          <div class="row"><span>Golden hour (morning)</span><span>${clock(t.sunrise)} – ${clock(t.goldenHourEnd)}</span></div>
+          <div class="row"><span>Highest sun</span><span>${clock(t.solarNoon)} at ${maxHeight}°</span></div>
+          <div class="row"><span>Golden hour (evening)</span><span>${clock(t.goldenHour)} – ${clock(t.sunset)}</span></div>
+          <div class="row"><span>Sunset</span><span>${clock(t.sunset)}</span></div>
+          <div class="row"><span>Blue hour (evening)</span><span>${clock(t.blueHourEveningStart)} – ${clock(t.dusk)}</span></div>
+          <p class="note">Right now the sun is ${heightNow}° high, in the ${compassWord(directionNow)}.</p>
+        </div>`;
+    }
+
+    document.getElementById("spots").innerHTML = html;
+  </script>
+</body>
+</html>
