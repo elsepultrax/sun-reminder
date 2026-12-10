@@ -19,6 +19,9 @@
     .partly { background: #fbe3a0; }
     .cloudy { background: #d9dde3; }
     .legend span { display: inline-block; padding: 2px 8px; border-radius: 4px; margin-right: 4px; }
+    .big { font-size: 22px; font-weight: 600; margin: 8px 0 2px; }
+    .blocks .hour { font-size: 11px; padding: 10px 0; }
+    iframe { width: 100%; height: 320px; border: 0; border-radius: 8px; margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -29,6 +32,14 @@
     <span class="partly">15–40 min</span>
     <span class="cloudy">under 15 min</span>
   </p>
+  <div class="spot">
+    <h2 id="live-title">Right now</h2>
+    <div id="live">Loading live data…</div>
+    <h3>Clouds on the map</h3>
+    <iframe id="windy" title="Windy cloud map" loading="lazy"></iframe>
+    <p class="note">Windy's cloud layer is a weather-model forecast, not a satellite photo.
+      For real satellite images, see <a href="https://www.weerplaza.nl/satellietbeelden/" target="_blank" rel="noopener">Weerplaza</a>.</p>
+  </div>
   <div id="spots">Loading forecast…</div>
   <p class="note">Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a></p>
 
@@ -171,11 +182,153 @@
       return html;
     }
 
-    // 11. RUN EVERYTHING
+    // 12. RIGHT NOW (part 1): IS THE SUN SHINING AT THIS MOMENT?
+    // A weather satellite measures the "direct normal irradiance": how much
+    // sunlight reaches the ground straight from the sun's disc, in W/m².
+    // The WMO counts 120 W/m² or more as "sunshine".
+    // This API gives a value every 10 minutes, about 15–20 minutes late.
+    async function getSatellite(spot) {
+      const url = "https://satellite-api.open-meteo.com/v1/archive"
+        + "?latitude=" + spot.lat
+        + "&longitude=" + spot.lng
+        + "&hourly=direct_normal_irradiance"
+        + "&models=satellite_radiation_seamless"
+        + "&temporal_resolution=native"            // native = every 10 minutes instead of hourly
+        + "&past_days=1&forecast_days=1"
+        + "&timezone=Europe%2FAmsterdam";
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("Satellite API answered " + response.status);
+      return await response.json();
+    }
+
+    // The list also has empty (null) slots for times that are not measured yet,
+    // so walk backwards from the end until we find a real number.
+    // Times later than "now" are skipped, in case the device clock is wrong.
+    function latestMeasurement(data, now) {
+      const h = data.hourly;
+      for (let i = h.time.length - 1; i >= 0; i--) {
+        const time = new Date(h.time[i]);
+        const value = h.direct_normal_irradiance[i];
+        if (value !== null && time <= now) return { time: time, value: value };
+      }
+      return null;
+    }
+
+    function sunNowHTML(spot, data, now) {
+      const height = toDegrees(SunCalc.getPosition(now, spot.lat, spot.lng).altitude);
+      if (height < 0) return `<p class="big">🌙 The sun is down</p>`;
+
+      const m = latestMeasurement(data, now);
+      if (!m) return `<p class="note">No satellite measurement available right now.</p>`;
+
+      const minutesAgo = Math.round((now - m.time) / 60000);
+      const sunny = m.value >= 120;
+      let html = sunny
+        ? `<p class="big">☀️ Sun is out</p>`
+        : `<p class="big">☁️ No direct sun</p>`;
+      html += `<p class="note">Satellite: ${Math.round(m.value)} W/m² around ${clock(m.time)}`
+        + ` (${minutesAgo} min ago, sun counts from 120 W/m²).</p>`;
+      if (minutesAgo > 60) html += `<p class="note">This measurement is old: the satellite data is delayed.</p>`;
+      return html;
+    }
+
+    // 13. RIGHT NOW (part 2): THE NEXT 4 HOURS IN 15-MINUTE BLOCKS
+    async function getNext4Hours(spot) {
+      const url = "https://api.open-meteo.com/v1/forecast"
+        + "?latitude=" + spot.lat
+        + "&longitude=" + spot.lng
+        + "&minutely_15=sunshine_duration"
+        + "&forecast_minutely_15=18"               // 16 blocks = 4 hours, plus 2 spare for the shift below
+        + "&timezone=Europe%2FAmsterdam";
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("Forecast API answered " + response.status);
+      return await response.json();
+    }
+
+    // Thresholds for one 15-minute block (first guesses, to be tuned)
+    function blockLabel(minutes) {
+      if (minutes >= 10) return "sunny";
+      if (minutes >= 4) return "partly";
+      return "cloudy";
+    }
+
+    function buildBlocks(spot, data, now) {
+      const q = data.minutely_15;
+      const limit = new Date(now.getTime() + 4 * 60 * 60 * 1000);
+      const blocks = [];
+
+      for (let i = 0; i < q.time.length - 1; i++) {
+        const start = new Date(q.time[i]);
+        const end = new Date(start.getTime() + 15 * 60 * 1000);
+        if (end <= now) continue;                       // block is already over
+        if (start >= limit) break;                      // further than 4 hours away
+
+        const middle = new Date(start.getTime() + 7.5 * 60 * 1000);
+        const height = toDegrees(SunCalc.getPosition(middle, spot.lat, spot.lng).altitude);
+        if (height < 0) continue;                       // sun is down
+
+        // Same rule as the hourly data (assumed, not verified): the value is the sum
+        // over the PRECEDING 15 minutes, so the block 13:00–13:15 is at the 13:15 entry.
+        const minutes = Math.round((q.sunshine_duration[i + 1] || 0) / 60);
+        blocks.push({ start, end, minutes, label: blockLabel(minutes) });
+      }
+      return blocks;
+    }
+
+    function blocksHTML(blocks) {
+      if (blocks.length === 0) return `<p class="note">The sun is down for the next 4 hours.</p>`;
+
+      const firstSun = blocks.find(b => b.label !== "cloudy");
+      const text = firstSun
+        ? `Next sun: around ${clock(firstSun.start)}`
+        : "No sun expected in the next 4 hours";
+
+      // Only write the time on full hours, so the strip stays readable on a phone
+      const strip = blocks.map(b =>
+        `<div class="hour ${b.label}" title="${clock(b.start)}: ${b.minutes} of 15 min sun">${b.start.getMinutes() === 0 ? b.start.getHours() : ""}</div>`
+      ).join("");
+
+      return `<p class="note">${text}</p><div class="hours blocks">${strip}</div>`
+        + `<p class="note legend"><span class="sunny">10+ min</span><span class="partly">4–10 min</span><span class="cloudy">under 4 min</span> per 15 minutes</p>`;
+    }
+
+    // 14. BUILD THE WHOLE LIVE PANEL. Each part has its own try/catch,
+    // so if one API fails, the other part still shows.
+    async function updateLive() {
+      const spot = spots[0];
+      const now = new Date();
+      let html = "";
+
+      try {
+        html += sunNowHTML(spot, await getSatellite(spot), now);
+      } catch (error) {
+        html += `<p class="note">Could not load the satellite measurement.</p>`;
+      }
+
+      try {
+        html += `<h3>Next 4 hours</h3>` + blocksHTML(buildBlocks(spot, await getNext4Hours(spot), now));
+      } catch (error) {
+        html += `<p class="note">Could not load the 15-minute forecast.</p>`;
+      }
+
+      html += `<p class="note">Updated ${clock(now)}. Refreshes every 10 minutes.</p>`;
+      document.getElementById("live").innerHTML = html;
+    }
+
+    // 15. RUN EVERYTHING
     async function main() {
       const now = new Date();
       document.getElementById("today").textContent =
         now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+
+      // Live panel: title, Windy map (set once), then the data, refreshed every 10 minutes
+      const first = spots[0];
+      document.getElementById("live-title").textContent = "Right now at " + first.name;
+      document.getElementById("windy").src = "https://embed.windy.com/embed2.html"
+        + "?lat=" + first.lat + "&lon=" + first.lng
+        + "&zoom=8&level=surface&overlay=clouds&calendar=now";
+      updateLive();
+      setInterval(updateLive, 10 * 60 * 1000);
 
       let html = "";
       for (const spot of spots) {
